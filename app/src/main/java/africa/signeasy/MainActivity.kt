@@ -7,32 +7,20 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.view.MotionEvent
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.unit.dp
@@ -44,10 +32,6 @@ import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,191 +39,270 @@ class MainActivity : ComponentActivity() {
         PDFBoxResourceLoader.init(applicationContext)
         setContent {
             MaterialTheme {
-                var signatureView by remember { mutableStateOf<SignatureView?>(null) }
-                var selectedPdf by remember { mutableStateOf<Uri?>(null) }
-                var selectedPdfName by remember { mutableStateOf("No PDF selected") }
-                var status by remember { mutableStateOf("Draw your signature, then choose a PDF.") }
-                val pdfPicker = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.OpenDocument()
-                ) { uri ->
-                    if (uri != null) {
-                        selectedPdf = uri
-                        selectedPdfName = queryDisplayName(uri)
-                        status = "PDF ready: $selectedPdfName"
+                var pad by remember { mutableStateOf<SignatureView?>(null) }
+                var pdfView by remember { mutableStateOf<PdfSigningView?>(null) }
+                var uri by remember { mutableStateOf<Uri?>(null) }
+                var fileName by remember { mutableStateOf("No document selected") }
+                var page by remember { mutableIntStateOf(0) }
+                var pageCount by remember { mutableIntStateOf(0) }
+                var signature by remember { mutableStateOf<Bitmap?>(null) }
+                var signatureWidth by remember { mutableFloatStateOf(0.28f) }
+                var status by remember { mutableStateOf("Draw your signature, then select a PDF.") }
+
+                val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
+                    if (picked != null) {
+                        try {
+                            contentResolver.takePersistableUriPermission(picked, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        } catch (_: Exception) { }
+                        uri = picked
+                        fileName = queryDisplayName(picked)
+                        page = 0
+                        pageCount = countPages(picked)
+                        signature = null
+                        status = "Document loaded. Draw your signature, then tap its position on the page."
                     }
                 }
 
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = ComposeColor(0xFFF6F7FB)
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
+                Surface(Modifier.fillMaxSize(), color = ComposeColor(0xFFF5F7FA)) {
+                    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         Text("SignEasy Africa", style = MaterialTheme.typography.headlineMedium)
-                        Text("Sign an existing PDF on your device.", style = MaterialTheme.typography.bodyMedium)
                         Text("1. Draw your signature", style = MaterialTheme.typography.titleMedium)
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().height(220.dp),
-                            shape = RoundedCornerShape(16.dp),
-                            color = ComposeColor.White,
-                            shadowElevation = 2.dp
-                        ) {
+                        Surface(Modifier.fillMaxWidth().height(145.dp), color = ComposeColor.White) {
                             AndroidView(
-                                modifier = Modifier.fillMaxSize().padding(8.dp),
-                                factory = { context -> SignatureView(context).also { signatureView = it } },
-                                update = { signatureView = it }
+                                modifier = Modifier.fillMaxSize().padding(6.dp),
+                                factory = { ctx -> SignatureView(ctx).also { pad = it } },
+                                update = { pad = it }
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { pad?.clear(); signature = null; pdfView?.setSignature(null, signatureWidth) }) { Text("Clear") }
+                            OutlinedButton(onClick = { picker.launch(arrayOf("application/pdf")) }) { Text("Download / choose PDF") }
                             OutlinedButton(onClick = {
-                                signatureView?.clear()
-                                status = "Signature cleared."
-                            }) { Text("Clear") }
-                            OutlinedButton(onClick = { pdfPicker.launch(arrayOf("application/pdf")) }) {
-                                Text("Choose PDF")
-                            }
+                                val p = pad
+                                if (p == null || p.isBlank()) status = "Draw your signature first."
+                                else {
+                                    signature = p.exportCroppedBitmap()
+                                    pdfView?.setSignature(signature, signatureWidth)
+                                    status = "Signature ready. Tap the document where it should appear."
+                                }
+                            }) { Text("Use signature") }
                         }
-                        Text("2. Selected document: $selectedPdfName", style = MaterialTheme.typography.bodySmall)
-                        Button(
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = {
-                                val view = signatureView
-                                val uri = selectedPdf
-                                if (view == null || view.isBlank()) {
-                                    status = "Please draw your signature first."
-                                } else if (uri == null) {
-                                    status = "Choose a PDF document first."
-                                } else {
-                                    try {
-                                        val signed = signExistingPdf(this@MainActivity, uri, view.exportBitmap())
-                                        sharePdf(signed)
-                                        status = "Signed copy created. Your original PDF is unchanged."
-                                    } catch (error: Exception) {
-                                        status = "Could not sign PDF: ${error.localizedMessage ?: "check that the PDF is not password-protected"}"
-                                    }
+                        Text("Document: $fileName", style = MaterialTheme.typography.bodySmall)
+                        if (uri != null) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("2. Place signature · Page ${page + 1} of $pageCount", style = MaterialTheme.typography.titleSmall)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(enabled = page > 0, onClick = { page--; pdfView?.setPage(page) }) { Text("Previous") }
+                                    OutlinedButton(enabled = page < pageCount - 1, onClick = { page++; pdfView?.setPage(page) }) { Text("Next") }
                                 }
                             }
-                        ) { Text("Sign and share PDF") }
-                        Text(status, style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            "The signature image is placed near the bottom of the last page. This is a visible electronic signature, not a certificate-based digital signature or identity verification. Review the signed copy before sharing.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                            Surface(Modifier.fillMaxWidth().weight(1f), color = ComposeColor(0xFFE7ECF2)) {
+                                AndroidView(
+                                    modifier = Modifier.fillMaxSize(),
+                                    factory = { ctx -> PdfSigningView(ctx).also { pdfView = it } },
+                                    update = { it.setDocument(uri!!, page); it.setSignature(signature, signatureWidth); pdfView = it }
+                                )
+                            }
+                            Text("3. Signature size")
+                            Slider(value = signatureWidth, onValueChange = {
+                                signatureWidth = it
+                                pdfView?.setSignature(signature, it)
+                            }, valueRange = 0.12f..0.55f)
+                            Text("Tap or drag the signature on the page to position it. Adjust its size above.")
+                            Button(
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = signature != null,
+                                onClick = {
+                                    val v = pdfView
+                                    val docUri = uri
+                                    val sig = signature
+                                    if (v == null || docUri == null || sig == null) status = "Choose a PDF and create a signature first."
+                                    else try {
+                                        val placement = v.placement()
+                                        val output = signPdf(docUri, sig, page, placement.first, placement.second, signatureWidth)
+                                        sharePdf(output)
+                                        status = "Signed PDF created. The original document remains unchanged."
+                                    } catch (e: Exception) {
+                                        status = "Could not sign PDF: ${e.localizedMessage ?: "check that the PDF is not password-protected"}"
+                                    }
+                                }
+                            ) { Text("Apply signature and share PDF") }
+                        } else {
+                            Text("Select a PDF to preview its pages and choose exactly where to sign.")
+                        }
+                        Text(status, style = MaterialTheme.typography.bodySmall)
+                        Text("This creates a visible electronic signature, not a certificate-based digital signature or identity verification. Sign only documents you are authorised to sign.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
         }
     }
 
-    private fun queryDisplayName(uri: Uri): String {
-        return contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-            if (cursor.moveToFirst() && index >= 0) cursor.getString(index) else "Selected PDF"
+    private fun queryDisplayName(uri: Uri): String =
+        contentResolver.query(uri, null, null, null, null)?.use { c ->
+            val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+            if (c.moveToFirst() && i >= 0) c.getString(i) else "Selected PDF"
         } ?: "Selected PDF"
+
+    private fun countPages(uri: Uri): Int {
+        val descriptor = contentResolver.openFileDescriptor(uri, "r") ?: return 0
+        return descriptor.use { PdfRenderer(it).use { renderer -> renderer.pageCount } }
     }
 
-    private fun signExistingPdf(context: Context, source: Uri, signature: Bitmap): File {
-        val input = context.contentResolver.openInputStream(source)
-            ?: throw IllegalStateException("Could not open the selected PDF")
+    private fun signPdf(uri: Uri, signature: Bitmap, pageIndex: Int, centerX: Float, centerY: Float, widthFraction: Float): File {
+        val input = contentResolver.openInputStream(uri) ?: error("Cannot open PDF")
         val document = input.use { PDDocument.load(it) }
         try {
-            if (document.numberOfPages == 0) throw IllegalArgumentException("The PDF has no pages")
-            val page = document.getPage(document.numberOfPages - 1)
-            val pageBox = page.mediaBox
-            val imageBytes = ByteArrayOutputStream().use { output ->
-                signature.compress(Bitmap.CompressFormat.PNG, 100, output)
-                output.toByteArray()
+            require(pageIndex in 0 until document.numberOfPages) { "Invalid PDF page" }
+            val page = document.getPage(pageIndex)
+            val box = page.mediaBox
+            val bytes = ByteArrayOutputStream().use { out ->
+                signature.compress(Bitmap.CompressFormat.PNG, 100, out)
+                out.toByteArray()
             }
-            val image = PDImageXObject.createFromByteArray(document, imageBytes, "signature")
-            val width = minOf(220f, pageBox.width - 40f).coerceAtLeast(80f)
+            val image = PDImageXObject.createFromByteArray(document, bytes, "signature")
+            val width = (box.width * widthFraction).coerceAtMost(box.width)
             val height = width * signature.height.toFloat() / signature.width.coerceAtLeast(1)
-            val x = (pageBox.lowerLeftX + 24f).coerceAtLeast(0f)
-            val y = (pageBox.lowerLeftY + 24f).coerceAtLeast(0f)
-            PDPageContentStream(
-                document,
-                page,
-                PDPageContentStream.AppendMode.APPEND,
-                true,
-                true
-            ).use { stream ->
-                stream.drawImage(image, x, y, width, height.coerceAtMost(100f))
+            val x = box.lowerLeftX + centerX * box.width - width / 2f
+            val y = box.lowerLeftY + (1f - centerY) * box.height - height / 2f
+            PDPageContentStream(document, page, PDPageContentStream.AppendMode.APPEND, true, true).use {
+                it.drawImage(image, x.coerceIn(box.lowerLeftX, box.upperRightX - width),
+                    y.coerceIn(box.lowerLeftY, box.upperRightY - height), width, height)
             }
-            val output = File(context.cacheDir, "SignEasy-Africa-signed-${System.currentTimeMillis()}.pdf")
+            val output = File(cacheDir, "SignEasy-Africa-signed-${System.currentTimeMillis()}.pdf")
             document.save(output)
             return output
-        } finally {
-            document.close()
-        }
+        } finally { document.close() }
     }
 
     private fun sharePdf(file: File) {
-        val uri: Uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
+        val contentUri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
-            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_STREAM, contentUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        startActivity(Intent.createChooser(intent, "Share signed PDF"))
+        startActivity(Intent.createChooser(send, "Share signed PDF"))
     }
 }
 
 class SignatureView(context: Context) : View(context) {
-    private val signaturePath = Path()
-    private val signaturePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.BLACK
-        style = Paint.Style.STROKE
-        strokeWidth = 5f
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
+    private val path = Path()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 5f
+        strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
+    override fun onDraw(canvas: Canvas) { super.onDraw(canvas); canvas.drawPath(path, paint) }
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.action) {
+            MotionEvent.ACTION_DOWN -> { path.moveTo(event.x, event.y); invalidate(); return true }
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                path.lineTo(event.x, event.y); invalidate()
+                if (event.action == MotionEvent.ACTION_UP) performClick()
+                return true
+            }
+        }
+        return true
+    }
+    override fun performClick(): Boolean { super.performClick(); return true }
+    fun clear() { path.reset(); invalidate() }
+    fun isBlank() = path.isEmpty
+    fun exportCroppedBitmap(): Bitmap {
+        val bounds = android.graphics.RectF()
+        path.computeBounds(bounds, true)
+        require(!path.isEmpty && bounds.width() > 1f && bounds.height() > 1f) { "Draw a signature first" }
+        val pad = 8f
+        val left = (bounds.left - pad).toInt().coerceAtLeast(0)
+        val top = (bounds.top - pad).toInt().coerceAtLeast(0)
+        val right = (bounds.right + pad).toInt().coerceAtMost(width)
+        val bottom = (bounds.bottom + pad).toInt().coerceAtMost(height)
+        return Bitmap.createBitmap(right - left, bottom - top, Bitmap.Config.ARGB_8888).also {
+            Canvas(it).drawPath(Path(path).apply { offset(-left.toFloat(), -top.toFloat()) }, paint)
+        }
+    }
+}
+
+class PdfSigningView(context: Context) : View(context) {
+    private var descriptor: ParcelFileDescriptor? = null
+    private var renderer: PdfRenderer? = null
+    private var currentUri: Uri? = null
+    private var pageIndex = -1
+    private var pageBitmap: Bitmap? = null
+    private var signature: Bitmap? = null
+    private var signatureWidth = 0.28f
+    private var centerX = 0.5f
+    private var centerY = 0.78f
+    private val pageRect = RectF()
+    private val pagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val signaturePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private var dragging = false
+
+    fun setDocument(uri: Uri, page: Int) {
+        if (currentUri != uri) {
+            closeDocument()
+            descriptor = context.contentResolver.openFileDescriptor(uri, "r")
+                ?: throw IllegalStateException("Cannot open PDF")
+            renderer = PdfRenderer(descriptor!!)
+            currentUri = uri
+            pageIndex = -1
+        }
+        if (pageIndex != page) {
+            pageBitmap?.recycle()
+            val pdfPage = renderer!!.openPage(page)
+            val scale = 2
+            pageBitmap = Bitmap.createBitmap(pdfPage.width * scale, pdfPage.height * scale, Bitmap.Config.ARGB_8888)
+            Canvas(pageBitmap!!).drawColor(Color.WHITE)
+            pdfPage.render(pageBitmap!!, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            pdfPage.close()
+            pageIndex = page
+            centerX = 0.5f
+            centerY = 0.78f
+        }
+        invalidate()
+    }
+
+    fun setPage(page: Int) { currentUri?.let { setDocument(it, page) } }
+    fun setSignature(bitmap: Bitmap?, width: Float) { signature = bitmap; signatureWidth = width; invalidate() }
+    fun placement() = Pair(centerX.coerceIn(0.02f, 0.98f), centerY.coerceIn(0.02f, 0.98f))
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawPath(signaturePath, signaturePaint)
+        canvas.drawColor(Color.rgb(231, 236, 242))
+        val bitmap = pageBitmap ?: return
+        val scale = minOf(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height)
+        val w = bitmap.width * scale
+        val h = bitmap.height * scale
+        pageRect.set((width - w) / 2f, (height - h) / 2f, (width + w) / 2f, (height + h) / 2f)
+        canvas.drawBitmap(bitmap, null, pageRect, pagePaint)
+        signature?.let { sig ->
+            val sw = pageRect.width() * signatureWidth
+            val sh = sw * sig.height.toFloat() / sig.width.coerceAtLeast(1)
+            val left = pageRect.left + centerX * pageRect.width() - sw / 2f
+            val top = pageRect.top + centerY * pageRect.height() - sh / 2f
+            canvas.drawBitmap(sig, null, RectF(left, top, left + sw, top + sh), signaturePaint)
+        }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.action) {
-            MotionEvent.ACTION_DOWN -> {
-                signaturePath.moveTo(event.x, event.y)
-                invalidate()
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                if (pageRect.contains(event.x, event.y)) {
+                    centerX = ((event.x - pageRect.left) / pageRect.width()).coerceIn(0.02f, 0.98f)
+                    centerY = ((event.y - pageRect.top) / pageRect.height()).coerceIn(0.02f, 0.98f)
+                    invalidate()
+                }
                 return true
             }
-            MotionEvent.ACTION_MOVE -> {
-                signaturePath.lineTo(event.x, event.y)
-                invalidate()
-                return true
-            }
-            MotionEvent.ACTION_UP -> {
-                signaturePath.lineTo(event.x, event.y)
-                invalidate()
-                performClick()
-                return true
-            }
+            MotionEvent.ACTION_UP -> { performClick(); return true }
         }
         return true
     }
+    override fun performClick(): Boolean { super.performClick(); return true }
 
-    override fun performClick(): Boolean {
-        super.performClick()
-        return true
+    private fun closeDocument() {
+        pageBitmap?.recycle(); pageBitmap = null
+        renderer?.close(); renderer = null
+        descriptor?.close(); descriptor = null
     }
-
-    fun clear() {
-        signaturePath.reset()
-        invalidate()
-    }
-
-    fun isBlank(): Boolean = signaturePath.isEmpty
-
-    fun exportBitmap(): Bitmap {
-        val safeWidth = width.coerceAtLeast(1)
-        val safeHeight = height.coerceAtLeast(1)
-        return Bitmap.createBitmap(safeWidth, safeHeight, Bitmap.Config.ARGB_8888).also { bitmap ->
-            Canvas(bitmap).drawPath(signaturePath, signaturePaint)
-        }
-    }
+    override fun onDetachedFromWindow() { closeDocument(); super.onDetachedFromWindow() }
 }
