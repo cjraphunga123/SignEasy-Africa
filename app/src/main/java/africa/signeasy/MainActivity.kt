@@ -30,6 +30,7 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URL
@@ -49,8 +50,11 @@ class MainActivity : ComponentActivity() {
                 var fileName by remember { mutableStateOf("No document selected") }
                 var page by remember { mutableIntStateOf(0) }
                 var pageCount by remember { mutableIntStateOf(0) }
+                var placementCount by remember { mutableIntStateOf(0) }
                 var signature by remember { mutableStateOf<Bitmap?>(null) }
                 var signatureWidth by remember { mutableFloatStateOf(0.28f) }
+                var signerName by remember { mutableStateOf("") }
+                var signingDate by remember { mutableStateOf(java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date())) }
                 var status by remember { mutableStateOf("Choose a PDF or download one using its link.") }
                 var pdfUrl by remember { mutableStateOf("") }
                 var downloading by remember { mutableStateOf(false) }
@@ -134,7 +138,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { pad?.clear(); signature = null; pdfView?.setSignature(null, signatureWidth) }) { Text("Clear") }
+                                OutlinedButton(onClick = { pad?.clear(); signature = null; pdfView?.setSignature(null, signatureWidth); pdfView?.clearPlacements(); placementCount = 0 }) { Text("Clear") }
                                 OutlinedButton(onClick = { screen = "download"; uri = null; fileName = "No document selected"; pageCount = 0; signature = null; pendingSignedFile = null }) { Text("Choose another PDF") }
                                 Button(onClick = {
                                     val p = pad
@@ -153,12 +157,28 @@ class MainActivity : ComponentActivity() {
                                     OutlinedButton(enabled = page < pageCount - 1, onClick = { page++; pdfView?.setPage(page) }) { Text("Next") }
                                 }
                             }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                OutlinedButton(
+                                    enabled = signature != null,
+                                    onClick = {
+                                        pdfView?.addPlacement()
+                                        placementCount = pdfView?.placementCount() ?: placementCount
+                                        status = "Signature position added. Move the preview and add another position, or continue to create the PDF."
+                                    }
+                                ) { Text("Add signature position") }
+                                Text("$placementCount additional position(s) saved", style = MaterialTheme.typography.bodySmall)
+                            }
                             Surface(Modifier.fillMaxWidth().weight(1f), color = ComposeColor(0xFFE7ECF2)) {
                                 AndroidView(
                                     modifier = Modifier.fillMaxSize(),
                                     factory = { ctx -> PdfSigningView(ctx).also { pdfView = it } },
                                     update = { it.setDocument(uri!!, page); it.setSignature(signature, signatureWidth); pdfView = it }
                                 )
+                            }
+                            Text("Signer details (optional)", style = MaterialTheme.typography.titleSmall)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(value = signerName, onValueChange = { signerName = it }, modifier = Modifier.weight(1f), singleLine = true, label = { Text("Full name") })
+                                OutlinedTextField(value = signingDate, onValueChange = { signingDate = it }, modifier = Modifier.weight(1f), singleLine = true, label = { Text("Date") })
                             }
                             Text("3. Adjust signature size")
                             Slider(value = signatureWidth, onValueChange = {
@@ -176,7 +196,7 @@ class MainActivity : ComponentActivity() {
                                     if (v == null || docUri == null || sig == null) status = "Choose a PDF and create a signature first."
                                     else try {
                                         val placement = v.placement()
-                                        pendingSignedFile = signPdf(docUri, sig, page, placement.first, placement.second, signatureWidth)
+                                        pendingSignedFile = signPdf(docUri, sig, v.placementsForExport(), signatureWidth, signerName, signingDate)
                                         status = "Signed PDF created. Save it to your phone or share it."
                                     } catch (e: Exception) {
                                         status = "Could not sign PDF: ${e.localizedMessage ?: "check that the PDF is not password-protected"}"
@@ -244,26 +264,41 @@ class MainActivity : ComponentActivity() {
         return descriptor.use { PdfRenderer(it).use { renderer -> renderer.pageCount } }
     }
 
-    private fun signPdf(uri: Uri, signature: Bitmap, pageIndex: Int, centerX: Float, centerY: Float, widthFraction: Float): File {
+    private fun signPdf(uri: Uri, signature: Bitmap, placements: Map<Int, List<Pair<Float, Float>>>, widthFraction: Float, signerName: String, signingDate: String): File {
         val input = contentResolver.openInputStream(uri) ?: error("Cannot open PDF")
         val document = input.use { PDDocument.load(it) }
         try {
-            require(pageIndex in 0 until document.numberOfPages) { "Invalid PDF page" }
-            val page = document.getPage(pageIndex)
-            val box = page.mediaBox
+            require(placements.isNotEmpty()) { "Add at least one signature position." }
             val bytes = ByteArrayOutputStream().use { out ->
                 signature.compress(Bitmap.CompressFormat.PNG, 100, out)
                 out.toByteArray()
             }
             val image = PDImageXObject.createFromByteArray(document, bytes, "signature")
             val aspect = signature.height.toFloat() / signature.width.coerceAtLeast(1)
-            val width = minOf(box.width * widthFraction, box.height * 0.7f / aspect)
-            val height = width * aspect
-            val x = box.lowerLeftX + centerX * box.width - width / 2f
-            val y = box.lowerLeftY + (1f - centerY) * box.height - height / 2f
-            PDPageContentStream(document, page, PDPageContentStream.AppendMode.APPEND, true, true).use {
-                it.drawImage(image, x.coerceIn(box.lowerLeftX, box.upperRightX - width),
-                    y.coerceIn(box.lowerLeftY, box.upperRightY - height), width, height)
+            for ((pageIndex, points) in placements) {
+                require(pageIndex in 0 until document.numberOfPages) { "Invalid PDF page" }
+                val page = document.getPage(pageIndex)
+                val box = page.mediaBox
+                val width = minOf(box.width * widthFraction, box.height * 0.7f / aspect)
+                val height = width * aspect
+                PDPageContentStream(document, page, PDPageContentStream.AppendMode.APPEND, true, true).use { stream ->
+                    for ((centerX, centerY) in points) {
+                        val x = box.lowerLeftX + centerX * box.width - width / 2f
+                        val y = box.lowerLeftY + (1f - centerY) * box.height - height / 2f
+                        val safeX = x.coerceIn(box.lowerLeftX, box.upperRightX - width)
+                        val safeY = y.coerceIn(box.lowerLeftY, box.upperRightY - height)
+                        stream.drawImage(image, safeX, safeY, width, height)
+                        val details = listOf(signerName.trim(), signingDate.trim()).filter { it.isNotBlank() }.joinToString("  ·  ")
+                        if (details.isNotBlank()) {
+                            val safeDetails = details.replace(Regex("[^\\u0020-\\u007E]"), "?").take(120)
+                            stream.beginText()
+                            stream.setFont(PDType1Font.HELVETICA, 9f)
+                            stream.newLineAtOffset(safeX, (safeY - 12f).coerceAtLeast(box.lowerLeftY + 2f))
+                            stream.showText(safeDetails)
+                            stream.endText()
+                        }
+                    }
+                }
             }
             val output = File(cacheDir, "SignEasy-Africa-signed-${System.currentTimeMillis()}.pdf")
             document.save(output)
@@ -331,7 +366,30 @@ class PdfSigningView(context: Context) : View(context) {
     private val pageRect = RectF()
     private val pagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val signaturePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private var dragging = false
+    private val savedPlacements = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
+
+    fun addPlacement() {
+        if (pageIndex >= 0) {
+            savedPlacements.getOrPut(pageIndex) { mutableListOf() }
+                .add(Pair(centerX.coerceIn(0.02f, 0.98f), centerY.coerceIn(0.02f, 0.98f)))
+            invalidate()
+        }
+    }
+
+    fun clearPlacements() {
+        savedPlacements.clear()
+        invalidate()
+    }
+
+    fun placementCount(): Int = savedPlacements.values.sumOf { it.size }
+
+    fun placementsForExport(): Map<Int, List<Pair<Float, Float>>> {
+        val result = savedPlacements.mapValues { it.value.toList() }.toMutableMap()
+        if (result[pageIndex].isNullOrEmpty() && pageIndex >= 0) {
+            result[pageIndex] = listOf(Pair(centerX.coerceIn(0.02f, 0.98f), centerY.coerceIn(0.02f, 0.98f)))
+        }
+        return result
+    }
 
     fun setDocument(uri: Uri, page: Int) {
         if (currentUri != uri) {
@@ -373,6 +431,11 @@ class PdfSigningView(context: Context) : View(context) {
         signature?.let { sig ->
             val sw = pageRect.width() * signatureWidth
             val sh = sw * sig.height.toFloat() / sig.width.coerceAtLeast(1)
+            savedPlacements[pageIndex]?.forEach { (savedX, savedY) ->
+                val left = pageRect.left + savedX * pageRect.width() - sw / 2f
+                val top = pageRect.top + savedY * pageRect.height() - sh / 2f
+                canvas.drawBitmap(sig, null, RectF(left, top, left + sw, top + sh), signaturePaint)
+            }
             val left = pageRect.left + centerX * pageRect.width() - sw / 2f
             val top = pageRect.top + centerY * pageRect.height() - sh / 2f
             canvas.drawBitmap(sig, null, RectF(left, top, left + sw, top + sh), signaturePaint)
