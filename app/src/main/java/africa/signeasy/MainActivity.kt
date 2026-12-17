@@ -176,8 +176,10 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                             Text("Signer details (optional)", style = MaterialTheme.typography.titleSmall)
-                            OutlinedTextField(value = signerName, onValueChange = { signerName = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Full name") })
-                            OutlinedTextField(value = signingDate, onValueChange = { signingDate = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Date") })
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(value = signerName, onValueChange = { signerName = it }, modifier = Modifier.weight(1f), singleLine = true, label = { Text("Full name") })
+                                OutlinedTextField(value = signingDate, onValueChange = { signingDate = it }, modifier = Modifier.weight(1f), singleLine = true, label = { Text("Date") })
+                            }
                             Text("3. Adjust signature size")
                             Slider(value = signatureWidth, onValueChange = {
                                 signatureWidth = it
