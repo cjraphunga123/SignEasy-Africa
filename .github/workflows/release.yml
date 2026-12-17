@@ -35,6 +35,9 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Run institutional domain tests
+        run: gradle --no-daemon testDebugUnitTest
+
       - name: Validate signing secrets
         env:
           KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
