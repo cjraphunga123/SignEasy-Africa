@@ -30,6 +30,7 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URL
@@ -52,6 +53,8 @@ class MainActivity : ComponentActivity() {
                 var placementCount by remember { mutableIntStateOf(0) }
                 var signature by remember { mutableStateOf<Bitmap?>(null) }
                 var signatureWidth by remember { mutableFloatStateOf(0.28f) }
+                var signerName by remember { mutableStateOf("") }
+                var signingDate by remember { mutableStateOf(java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date())) }
                 var status by remember { mutableStateOf("Choose a PDF or download one using its link.") }
                 var pdfUrl by remember { mutableStateOf("") }
                 var downloading by remember { mutableStateOf(false) }
@@ -172,6 +175,9 @@ class MainActivity : ComponentActivity() {
                                     update = { it.setDocument(uri!!, page); it.setSignature(signature, signatureWidth); pdfView = it }
                                 )
                             }
+                            Text("Signer details (optional)", style = MaterialTheme.typography.titleSmall)
+                            OutlinedTextField(value = signerName, onValueChange = { signerName = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Full name") })
+                            OutlinedTextField(value = signingDate, onValueChange = { signingDate = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Date") })
                             Text("3. Adjust signature size")
                             Slider(value = signatureWidth, onValueChange = {
                                 signatureWidth = it
@@ -188,7 +194,7 @@ class MainActivity : ComponentActivity() {
                                     if (v == null || docUri == null || sig == null) status = "Choose a PDF and create a signature first."
                                     else try {
                                         val placement = v.placement()
-                                        pendingSignedFile = signPdf(docUri, sig, v.placementsForExport(), signatureWidth)
+                                        pendingSignedFile = signPdf(docUri, sig, v.placementsForExport(), signatureWidth, signerName, signingDate)
                                         status = "Signed PDF created. Save it to your phone or share it."
                                     } catch (e: Exception) {
                                         status = "Could not sign PDF: ${e.localizedMessage ?: "check that the PDF is not password-protected"}"
@@ -256,7 +262,7 @@ class MainActivity : ComponentActivity() {
         return descriptor.use { PdfRenderer(it).use { renderer -> renderer.pageCount } }
     }
 
-    private fun signPdf(uri: Uri, signature: Bitmap, placements: Map<Int, List<Pair<Float, Float>>>, widthFraction: Float): File {
+    private fun signPdf(uri: Uri, signature: Bitmap, placements: Map<Int, List<Pair<Float, Float>>>, widthFraction: Float, signerName: String, signingDate: String): File {
         val input = contentResolver.openInputStream(uri) ?: error("Cannot open PDF")
         val document = input.use { PDDocument.load(it) }
         try {
@@ -277,8 +283,18 @@ class MainActivity : ComponentActivity() {
                     for ((centerX, centerY) in points) {
                         val x = box.lowerLeftX + centerX * box.width - width / 2f
                         val y = box.lowerLeftY + (1f - centerY) * box.height - height / 2f
-                        stream.drawImage(image, x.coerceIn(box.lowerLeftX, box.upperRightX - width),
-                            y.coerceIn(box.lowerLeftY, box.upperRightY - height), width, height)
+                        val safeX = x.coerceIn(box.lowerLeftX, box.upperRightX - width)
+                        val safeY = y.coerceIn(box.lowerLeftY, box.upperRightY - height)
+                        stream.drawImage(image, safeX, safeY, width, height)
+                        val details = listOf(signerName.trim(), signingDate.trim()).filter { it.isNotBlank() }.joinToString("  ·  ")
+                        if (details.isNotBlank()) {
+                            val safeDetails = details.replace(Regex("[^\\u0020-\\u007E]"), "?").take(120)
+                            stream.beginText()
+                            stream.setFont(PDType1Font.HELVETICA, 9f)
+                            stream.newLineAtOffset(safeX, (safeY - 12f).coerceAtLeast(box.lowerLeftY + 2f))
+                            stream.showText(safeDetails)
+                            stream.endText()
+                        }
                     }
                 }
             }
