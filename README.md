@@ -1,19 +1,28 @@
 # SignEasy Africa
 
-Android MVP for capturing a handwritten signature on-screen and exporting a shareable PDF signature record.
+SignEasy Africa includes two separate deliverables:
 
-## Current MVP
-- Kotlin + Jetpack Compose interface
-- Touch-based signature pad
-- Clear and redraw
-- Generate a PDF containing the captured signature and creation timestamp
-- Share the PDF through Android's share sheet
+- **Android app:** Kotlin + Jetpack Compose MVP for drawing a signature and sharing a PDF signature record.
+- **Website:** a responsive, browser-based PDF signing tool in `/website`.
 
-## Build
-Requirements: JDK 17, Android SDK 35, and Gradle 8.9-compatible tooling.
+## Website features
+- Upload and preview an existing PDF.
+- Draw a signature using a finger, stylus, or mouse.
+- Choose the PDF page and adjust signature position and width.
+- Export a new PDF with the visible signature embedded.
+- The selected document is processed in the browser; this static website does not upload documents to an application server.
 
-Open this repository in Android Studio and build the app with `gradle assembleDebug`.
-The APK is generated at `app/build/outputs/apk/debug/app-debug.apk`.
+The website loads PDF-lib from jsDelivr to write the signed PDF. An internet connection is required for that library.
 
-## Important scope
-This MVP creates a PDF signature record. It does not yet import and sign an existing PDF, provide identity verification, apply a cryptographic PDF signature, or establish a qualified electronic signature. Users should review documents and only sign when authorised.
+## Publish the website with GitHub Pages
+1. Open the repository's **Settings → Pages**.
+2. Set the build and deployment source to **GitHub Actions**.
+3. Push changes to the `main` branch (or run **Deploy SignEasy Africa website** manually under Actions).
+4. After the workflow succeeds, the site will be available at:
+   `https://cjraphunga123.github.io/SignEasy-Africa/`
+
+## Website scope and security
+This website adds a visible handwritten signature image to a PDF. It does not provide identity verification, audit trails, cryptographic PDF signatures, or qualified electronic signatures. It is a client-side prototype, not a substitute for legal review or a secure signing platform. Users should only sign documents they are authorised to sign.
+
+## Android build
+Requirements: JDK 17, Android SDK 35, and Gradle 8.9-compatible tooling. Build with `gradle assembleDebug`; the APK is generated at `app/build/outputs/apk/debug/app-debug.apk`.
