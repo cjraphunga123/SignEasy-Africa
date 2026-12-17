@@ -161,8 +161,9 @@ class MainActivity : ComponentActivity() {
                 out.toByteArray()
             }
             val image = PDImageXObject.createFromByteArray(document, bytes, "signature")
-            val width = (box.width * widthFraction).coerceAtMost(box.width)
-            val height = width * signature.height.toFloat() / signature.width.coerceAtLeast(1)
+            val aspect = signature.height.toFloat() / signature.width.coerceAtLeast(1)
+            val width = minOf(box.width * widthFraction, box.height * 0.7f / aspect)
+            val height = width * aspect
             val x = box.lowerLeftX + centerX * box.width - width / 2f
             val y = box.lowerLeftY + (1f - centerY) * box.height - height / 2f
             PDPageContentStream(document, page, PDPageContentStream.AppendMode.APPEND, true, true).use {
