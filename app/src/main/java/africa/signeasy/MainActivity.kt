@@ -32,6 +32,10 @@ import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.URL
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -47,7 +51,21 @@ class MainActivity : ComponentActivity() {
                 var pageCount by remember { mutableIntStateOf(0) }
                 var signature by remember { mutableStateOf<Bitmap?>(null) }
                 var signatureWidth by remember { mutableFloatStateOf(0.28f) }
-                var status by remember { mutableStateOf("Draw your signature, then select a PDF.") }
+                var status by remember { mutableStateOf("Choose a PDF or download one using its link.") }
+                var pdfUrl by remember { mutableStateOf("") }
+                var downloading by remember { mutableStateOf(false) }
+                var pendingSignedFile by remember { mutableStateOf<File?>(null) }
+                var screen by remember { mutableStateOf("download") }
+                val scope = rememberCoroutineScope()
+                val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { destination ->
+                    val source = pendingSignedFile
+                    if (destination != null && source != null) {
+                        try {
+                            contentResolver.openOutputStream(destination)?.use { output -> source.inputStream().use { it.copyTo(output) } }
+                            status = "Signed PDF saved successfully."
+                        } catch (e: Exception) { status = "Could not save PDF: ${e.localizedMessage}" }
+                    }
+                }
 
                 val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
                     if (picked != null) {
@@ -56,6 +74,7 @@ class MainActivity : ComponentActivity() {
                         } catch (_: Exception) { }
                         uri = picked
                         fileName = queryDisplayName(picked)
+                        screen = "sign"
                         page = 0
                         pageCount = countPages(picked)
                         signature = null
@@ -64,34 +83,72 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Surface(Modifier.fillMaxSize(), color = ComposeColor(0xFFF5F7FA)) {
-                    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("SignEasy Africa", style = MaterialTheme.typography.headlineMedium)
-                        Text("1. Draw your signature", style = MaterialTheme.typography.titleMedium)
-                        Surface(Modifier.fillMaxWidth().height(145.dp), color = ComposeColor.White) {
-                            AndroidView(
-                                modifier = Modifier.fillMaxSize().padding(6.dp),
-                                factory = { ctx -> SignatureView(ctx).also { pad = it } },
-                                update = { pad = it }
+                        if (screen == "download" || uri == null) {
+                            Text("Download or choose a document", style = MaterialTheme.typography.titleLarge)
+                            Text("Download a PDF from a direct web link, or choose one already on your phone.")
+                            OutlinedTextField(
+                                value = pdfUrl, onValueChange = { pdfUrl = it },
+                                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                                label = { Text("PDF web link") },
+                                placeholder = { Text("https://example.com/document.pdf") }
                             )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { pad?.clear(); signature = null; pdfView?.setSignature(null, signatureWidth) }) { Text("Clear") }
-                            OutlinedButton(onClick = { picker.launch(arrayOf("application/pdf")) }) { Text("Download / choose PDF") }
-                            OutlinedButton(onClick = {
-                                val p = pad
-                                if (p == null || p.isBlank()) status = "Draw your signature first."
-                                else {
-                                    signature = p.exportCroppedBitmap()
-                                    pdfView?.setSignature(signature, signatureWidth)
-                                    status = "Signature ready. Tap the document where it should appear."
+                            Button(
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = (pdfUrl.startsWith("https://") || pdfUrl.startsWith("http://")) && !downloading,
+                                onClick = {
+                                    scope.launch {
+                                        downloading = true
+                                        status = "Downloading PDF…"
+                                        try {
+                                            val file = withContext(Dispatchers.IO) { downloadPdf(pdfUrl) }
+                                            val downloadedUri = FileProvider.getUriForFile(this@MainActivity, "${packageName}.fileprovider", file)
+                                            uri = downloadedUri
+                                            fileName = file.name
+                                            page = 0
+                                            pageCount = countPages(downloadedUri)
+                                            signature = null
+                                            screen = "sign"
+                                            status = "PDF downloaded. Draw your signature, then place it on the page."
+                                        } catch (e: Exception) {
+                                            status = "Download failed: ${e.localizedMessage ?: "check the link and try again"}"
+                                        } finally { downloading = false }
+                                    }
                                 }
-                            }) { Text("Use signature") }
-                        }
-                        Text("Document: $fileName", style = MaterialTheme.typography.bodySmall)
-                        if (uri != null) {
+                            ) { Text(if (downloading) "Downloading…" else "Download PDF") }
+                            OutlinedButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { picker.launch(arrayOf("application/pdf")) }
+                            ) { Text("Choose PDF from phone") }
+                            Text("The phone file selector lets you browse Downloads, Documents and other folders.")
+                            Text(status, style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            Text("Document: $fileName", style = MaterialTheme.typography.bodySmall)
+                            Text("1. Draw your signature", style = MaterialTheme.typography.titleMedium)
+                            Surface(Modifier.fillMaxWidth().height(130.dp), color = ComposeColor.White) {
+                                AndroidView(
+                                    modifier = Modifier.fillMaxSize().padding(6.dp),
+                                    factory = { ctx -> SignatureView(ctx).also { pad = it } },
+                                    update = { pad = it }
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { pad?.clear(); signature = null; pdfView?.setSignature(null, signatureWidth) }) { Text("Clear") }
+                                OutlinedButton(onClick = { screen = "download"; uri = null; fileName = "No document selected"; pageCount = 0; signature = null; pendingSignedFile = null }) { Text("Choose another PDF") }
+                                Button(onClick = {
+                                    val p = pad
+                                    if (p == null || p.isBlank()) status = "Draw your signature first."
+                                    else {
+                                        signature = p.exportCroppedBitmap()
+                                        pdfView?.setSignature(signature, signatureWidth)
+                                        status = "Signature ready. Tap or drag it to position it."
+                                    }
+                                }) { Text("Use signature") }
+                            }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("2. Place signature · Page ${page + 1} of $pageCount", style = MaterialTheme.typography.titleSmall)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     OutlinedButton(enabled = page > 0, onClick = { page--; pdfView?.setPage(page) }) { Text("Previous") }
                                     OutlinedButton(enabled = page < pageCount - 1, onClick = { page++; pdfView?.setPage(page) }) { Text("Next") }
                                 }
@@ -103,12 +160,12 @@ class MainActivity : ComponentActivity() {
                                     update = { it.setDocument(uri!!, page); it.setSignature(signature, signatureWidth); pdfView = it }
                                 )
                             }
-                            Text("3. Signature size")
+                            Text("3. Adjust signature size")
                             Slider(value = signatureWidth, onValueChange = {
                                 signatureWidth = it
                                 pdfView?.setSignature(signature, it)
                             }, valueRange = 0.12f..0.55f)
-                            Text("Tap or drag the signature on the page to position it. Adjust its size above.")
+                            Text("Tap or drag the signature on the page to position it.")
                             Button(
                                 modifier = Modifier.fillMaxWidth(),
                                 enabled = signature != null,
@@ -119,23 +176,61 @@ class MainActivity : ComponentActivity() {
                                     if (v == null || docUri == null || sig == null) status = "Choose a PDF and create a signature first."
                                     else try {
                                         val placement = v.placement()
-                                        val output = signPdf(docUri, sig, page, placement.first, placement.second, signatureWidth)
-                                        sharePdf(output)
-                                        status = "Signed PDF created. The original document remains unchanged."
+                                        pendingSignedFile = signPdf(docUri, sig, page, placement.first, placement.second, signatureWidth)
+                                        status = "Signed PDF created. Save it to your phone or share it."
                                     } catch (e: Exception) {
                                         status = "Could not sign PDF: ${e.localizedMessage ?: "check that the PDF is not password-protected"}"
                                     }
                                 }
-                            ) { Text("Apply signature and share PDF") }
-                        } else {
-                            Text("Select a PDF to preview its pages and choose exactly where to sign.")
+                            ) { Text("Apply signature and create PDF") }
+                            OutlinedButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = pendingSignedFile != null,
+                                onClick = { pendingSignedFile?.let { saveLauncher.launch("SignEasy-Africa-signed.pdf") } }
+                            ) { Text("Save signed PDF to phone") }
+                            OutlinedButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = pendingSignedFile != null,
+                                onClick = { pendingSignedFile?.let { sharePdf(it); status = "Choose an app to share your signed PDF." } }
+                            ) { Text("Share signed PDF") }
+                            Text(status, style = MaterialTheme.typography.bodySmall)
+                            Text("This creates a visible electronic signature, not a certificate-based digital signature or identity verification. Sign only documents you are authorised to sign.", style = MaterialTheme.typography.bodySmall)
                         }
-                        Text(status, style = MaterialTheme.typography.bodySmall)
-                        Text("This creates a visible electronic signature, not a certificate-based digital signature or identity verification. Sign only documents you are authorised to sign.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
         }
+    }
+
+    private fun downloadPdf(link: String): File {
+        val parsed = URL(link)
+        require(parsed.protocol == "https" || parsed.protocol == "http") { "Only HTTP or HTTPS links are supported." }
+        val connection = parsed.openConnection().apply {
+            connectTimeout = 15000
+            readTimeout = 30000
+            setRequestProperty("User-Agent", "SignEasyAfrica/1.2")
+        }
+        connection.connect()
+        val contentType = connection.contentType?.lowercase().orEmpty()
+        require(contentType.contains("pdf") || parsed.path.lowercase().endsWith(".pdf")) { "The link must point directly to a PDF file." }
+        val maxBytes = 30L * 1024L * 1024L
+        require(connection.contentLengthLong <= maxBytes || connection.contentLengthLong < 0) { "PDF exceeds the 30 MB download limit." }
+        val output = File(cacheDir, "SignEasy-Download-${System.currentTimeMillis()}.pdf")
+        connection.getInputStream().use { input ->
+            output.outputStream().use { out ->
+                val buffer = ByteArray(8192)
+                var total = 0L
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    require(total <= maxBytes) { "PDF exceeds the 30 MB download limit." }
+                    out.write(buffer, 0, count)
+                }
+            }
+        }
+        require(output.length() > 0) { "Downloaded file is empty." }
+        return output
     }
 
     private fun queryDisplayName(uri: Uri): String =
