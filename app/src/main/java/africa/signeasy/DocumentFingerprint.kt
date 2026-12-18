@@ -22,8 +22,8 @@ object DocumentFingerprint {
     }
 
     fun matches(actual: String, expected: String): Boolean {
-        val normalizedActual = actual.filterNot(Char::isWhitespace).lowercase()
-        val normalizedExpected = expected.filterNot(Char::isWhitespace).lowercase()
+        val normalizedActual = actual.filterNot { it.isWhitespace() }.lowercase()
+        val normalizedExpected = expected.filterNot { it.isWhitespace() }.lowercase()
         if (!normalizedActual.matches(Regex("[0-9a-f]{64}"))) return false
         if (!normalizedExpected.matches(Regex("[0-9a-f]{64}"))) return false
         return MessageDigest.isEqual(
