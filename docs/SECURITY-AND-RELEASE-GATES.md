@@ -10,6 +10,17 @@
 - No identity document, selfie, biometric, or ID number is sent to a SignEasy server by the current verification screen.
 - The current project has no production KYC provider integration or backend identity-verification service.
 
+## Safeguards added in this development branch
+
+- Android cleartext traffic is disabled in the manifest and the network security configuration.
+- PDF downloads use HTTPS connections, reject embedded URL credentials, manually validate redirects (HTTPS only, maximum five), require a successful HTTP response, enforce a 30 MB streaming limit, and check the PDF magic header.
+- Local PDF import and fingerprint verification validate the PDF header and reject known files larger than 30 MB.
+- FileProvider is restricted to the app's dedicated `cache/documents/` directory rather than the entire cache directory.
+- Temporary download output is deleted if validation or transfer fails.
+- Unit tests cover PDF header recognition and file-size policy.
+
+These controls reduce risk but are not a full mobile security assessment. A PDF magic header does not guarantee that a PDF is safe to parse; parser vulnerabilities and malformed-file denial of service still require testing and dependency updates.
+
 ## Production identity verification gates
 
 Do not collect identity documents or biometric information until all of these are completed:
