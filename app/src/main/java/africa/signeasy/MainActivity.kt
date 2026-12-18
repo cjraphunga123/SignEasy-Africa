@@ -160,10 +160,7 @@ class MainActivity : ComponentActivity() {
                             if (verificationHash.isNotBlank()) {
                                 Text("SHA-256 fingerprint", style = MaterialTheme.typography.labelLarge)
                                 SelectionContainer { Text(verificationHash, style = MaterialTheme.typography.bodySmall) }
-                                OutlinedButton(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    onClick = { expectedHash = verificationHash; verificationStatus = "Fingerprint copied into comparison field. Compare it with a trusted reference." }
-                                ) { Text("Use this fingerprint for comparison") }
+                                Text("Long-press the fingerprint to copy it, then share it through a trusted channel.", style = MaterialTheme.typography.bodySmall)
                             }
                             OutlinedTextField(
                                 value = expectedHash,
