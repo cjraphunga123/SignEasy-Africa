@@ -19,6 +19,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -58,6 +59,29 @@ class MainActivity : ComponentActivity() {
                 var status by remember { mutableStateOf("Choose a PDF or download one using its link.") }
                 var pdfUrl by remember { mutableStateOf("") }
                 var downloading by remember { mutableStateOf(false) }
+                var verificationUri by remember { mutableStateOf<Uri?>(null) }
+                var verificationHash by remember { mutableStateOf("") }
+                var expectedHash by remember { mutableStateOf("") }
+                var verificationStatus by remember { mutableStateOf("Select a PDF to calculate its SHA-256 fingerprint.") }
+                val verifyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
+                    if (picked != null) {
+                        verificationUri = picked
+                        expectedHash = ""
+                        verificationStatus = "Calculating document fingerprint…"
+                        scope.launch {
+                            try {
+                                verificationHash = withContext(Dispatchers.IO) {
+                                    contentResolver.openInputStream(picked)?.use { DocumentFingerprint.sha256(it) }
+                                        ?: error("Cannot read selected PDF")
+                                }
+                                verificationStatus = "Fingerprint calculated. Save it somewhere trusted before sharing the document."
+                            } catch (e: Exception) {
+                                verificationHash = ""
+                                verificationStatus = "Could not verify file: ${e.localizedMessage}"
+                            }
+                        }
+                    }
+                }
                 var pendingSignedFile by remember { mutableStateOf<File?>(null) }
                 var screen by remember { mutableStateOf("download") }
                 val scope = rememberCoroutineScope()
@@ -126,6 +150,43 @@ class MainActivity : ComponentActivity() {
                                 onClick = { picker.launch(arrayOf("application/pdf")) }
                             ) { Text("Choose PDF from phone") }
                             Text("The phone file selector lets you browse Downloads, Documents and other folders.")
+                            Divider()
+                            Text("Document verification", style = MaterialTheme.typography.titleLarge)
+                            Text("Calculate a SHA-256 fingerprint for a PDF. A matching fingerprint confirms the file is byte-for-byte identical to the copy represented by that trusted fingerprint; it does not prove who signed it or whether the signature is legally valid.")
+                            OutlinedButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { verifyPicker.launch(arrayOf("application/pdf")) }
+                            ) { Text("Choose PDF to verify") }
+                            if (verificationHash.isNotBlank()) {
+                                Text("SHA-256 fingerprint", style = MaterialTheme.typography.labelLarge)
+                                SelectionContainer { Text(verificationHash, style = MaterialTheme.typography.bodySmall) }
+                                OutlinedButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { expectedHash = verificationHash; verificationStatus = "Fingerprint copied into comparison field. Compare it with a trusted reference." }
+                                ) { Text("Use this fingerprint for comparison") }
+                            }
+                            OutlinedTextField(
+                                value = expectedHash,
+                                onValueChange = { expectedHash = it.trim() },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Trusted SHA-256 fingerprint") },
+                                placeholder = { Text("Paste the original 64-character fingerprint") }
+                            )
+                            Button(
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = verificationHash.isNotBlank() && expectedHash.isNotBlank(),
+                                onClick = {
+                                    verificationStatus = if (DocumentFingerprint.matches(verificationHash, expectedHash)) {
+                                        "MATCH: this PDF is identical to the file represented by the supplied fingerprint."
+                                    } else {
+                                        "NO MATCH: the PDF differs from the supplied fingerprint. Do not rely on this file until checked."
+                                    }
+                                }
+                            ) { Text("Compare fingerprints") }
+                            Text(verificationStatus, style = MaterialTheme.typography.bodySmall)
+                            Divider()
+                            Text("Identity verification", style = MaterialTheme.typography.titleLarge)
+                            Text("Identity verification is not active in this build. A trusted identity-check provider and secure backend are required to validate identity documents or biometric/liveness checks. SignEasy does not claim to have verified a person's identity.")
                             Text(status, style = MaterialTheme.typography.bodySmall)
                         } else {
                             Text("Document: $fileName", style = MaterialTheme.typography.bodySmall)
