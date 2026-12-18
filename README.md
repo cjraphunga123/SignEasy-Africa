@@ -10,6 +10,8 @@ SignEasy Africa includes two separate deliverables:
 - Draw a signature using a finger, stylus, or mouse.
 - Choose the PDF page and adjust signature position and width.
 - Export a new PDF with the visible signature embedded.
+- Save signed PDFs to device storage or share them with other apps.
+- Android document verification can calculate and compare SHA-256 fingerprints against a separately trusted reference.
 - The selected document is processed in the browser; this static website does not upload documents to an application server.
 
 The website loads PDF-lib from jsDelivr to write the signed PDF. An internet connection is required for that library.
@@ -26,3 +28,8 @@ This website adds a visible handwritten signature image to a PDF. It does not pr
 
 ## Android build
 Requirements: JDK 17, Android SDK 35, and Gradle 8.9-compatible tooling. Build with `gradle assembleDebug`; the APK is generated at `app/build/outputs/apk/debug/app-debug.apk`.
+
+
+## Verification scope
+
+The Android app can compare a PDF's SHA-256 fingerprint with a trusted reference to detect byte-level changes. This is an integrity check only; it does not establish signer identity or validate a certificate-backed PDF signature. Identity verification is not active and requires an approved KYC provider, secure backend integration, and a POPIA/security review. See [the verification implementation notes](docs/VERIFICATION-IMPLEMENTATION.md).
