@@ -278,7 +278,10 @@ class MainActivity : ComponentActivity() {
             for ((pageIndex, points) in placements) {
                 require(pageIndex in 0 until document.numberOfPages) { "Invalid PDF page" }
                 val page = document.getPage(pageIndex)
-                val box = page.mediaBox
+                // Use the visible page bounds: PdfRenderer previews the displayed page, which
+                // corresponds to the CropBox when a PDF defines one. Using MediaBox here can
+                // shift signatures on PDFs with non-zero crop offsets or trimmed page bounds.
+                val box = page.cropBox
                 val width = minOf(box.width * widthFraction, box.height * 0.7f / aspect)
                 val height = width * aspect
                 PDPageContentStream(document, page, PDPageContentStream.AppendMode.APPEND, true, true).use { stream ->
