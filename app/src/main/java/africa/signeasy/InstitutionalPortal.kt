@@ -14,7 +14,8 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun InstitutionalPortal(onClose: () -> Unit) {
- val api = remember { InstitutionalApi(LocalContext.current) }
+ val context = LocalContext.current
+ val api = remember { InstitutionalApi(context) }
  val scope = rememberCoroutineScope()
  var email by remember { mutableStateOf("") }
  var password by remember { mutableStateOf("") }
