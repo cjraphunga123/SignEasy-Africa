@@ -19,6 +19,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,9 +60,39 @@ class MainActivity : ComponentActivity() {
                 var status by remember { mutableStateOf("Choose a PDF or download one using its link.") }
                 var pdfUrl by remember { mutableStateOf("") }
                 var downloading by remember { mutableStateOf(false) }
+                val scope = rememberCoroutineScope()
+                var verificationUri by remember { mutableStateOf<Uri?>(null) }
+                var verificationHash by remember { mutableStateOf("") }
+                var expectedHash by remember { mutableStateOf("") }
+                var verificationStatus by remember { mutableStateOf("Select a PDF to calculate its SHA-256 fingerprint.") }
+                val verifyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
+                    if (picked != null) {
+                        try {
+                            validatePdfUri(picked)
+                            verificationUri = picked
+                            expectedHash = ""
+                            verificationStatus = "Calculating document fingerprint…"
+                        } catch (e: Exception) {
+                            verificationHash = ""
+                            verificationStatus = "This file cannot be verified: ${e.localizedMessage}"
+                            return@rememberLauncherForActivityResult
+                        }
+                        scope.launch {
+                            try {
+                                verificationHash = withContext(Dispatchers.IO) {
+                                    contentResolver.openInputStream(picked)?.use { DocumentFingerprint.sha256(it) }
+                                        ?: error("Cannot read selected PDF")
+                                }
+                                verificationStatus = "Fingerprint calculated. Save it somewhere trusted before sharing the document."
+                            } catch (e: Exception) {
+                                verificationHash = ""
+                                verificationStatus = "Could not verify file: ${e.localizedMessage}"
+                            }
+                        }
+                    }
+                }
                 var pendingSignedFile by remember { mutableStateOf<File?>(null) }
                 var screen by remember { mutableStateOf("download") }
-                val scope = rememberCoroutineScope()
                 val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { destination ->
                     val source = pendingSignedFile
                     if (destination != null && source != null) {
@@ -74,8 +106,12 @@ class MainActivity : ComponentActivity() {
                 val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
                     if (picked != null) {
                         try {
+                            validatePdfUri(picked)
                             contentResolver.takePersistableUriPermission(picked, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        } catch (_: Exception) { }
+                        } catch (e: Exception) {
+                            status = "Cannot open this PDF: ${e.localizedMessage}"
+                            return@rememberLauncherForActivityResult
+                        }
                         uri = picked
                         fileName = queryDisplayName(picked)
                         screen = "sign"
@@ -100,7 +136,7 @@ class MainActivity : ComponentActivity() {
                             )
                             Button(
                                 modifier = Modifier.fillMaxWidth(),
-                                enabled = (pdfUrl.startsWith("https://") || pdfUrl.startsWith("http://")) && !downloading,
+                                enabled = pdfUrl.startsWith("https://") && !downloading,
                                 onClick = {
                                     scope.launch {
                                         downloading = true
@@ -126,6 +162,40 @@ class MainActivity : ComponentActivity() {
                                 onClick = { picker.launch(arrayOf("application/pdf")) }
                             ) { Text("Choose PDF from phone") }
                             Text("The phone file selector lets you browse Downloads, Documents and other folders.")
+                            Divider()
+                            Text("Document verification", style = MaterialTheme.typography.titleLarge)
+                            Text("Calculate a SHA-256 fingerprint for a PDF. A matching fingerprint confirms the file is byte-for-byte identical to the copy represented by that trusted fingerprint; it does not prove who signed it or whether the signature is legally valid.")
+                            OutlinedButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { verifyPicker.launch(arrayOf("application/pdf")) }
+                            ) { Text("Choose PDF to verify") }
+                            if (verificationHash.isNotBlank()) {
+                                Text("SHA-256 fingerprint", style = MaterialTheme.typography.labelLarge)
+                                SelectionContainer { Text(verificationHash, style = MaterialTheme.typography.bodySmall) }
+                                Text("Long-press the fingerprint to copy it, then share it through a trusted channel.", style = MaterialTheme.typography.bodySmall)
+                            }
+                            OutlinedTextField(
+                                value = expectedHash,
+                                onValueChange = { expectedHash = it.trim() },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Trusted SHA-256 fingerprint") },
+                                placeholder = { Text("Paste the original 64-character fingerprint") }
+                            )
+                            Button(
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = verificationHash.isNotBlank() && expectedHash.isNotBlank(),
+                                onClick = {
+                                    verificationStatus = if (DocumentFingerprint.matches(verificationHash, expectedHash)) {
+                                        "MATCH: this PDF is identical to the file represented by the supplied fingerprint."
+                                    } else {
+                                        "NO MATCH: the PDF differs from the supplied fingerprint. Do not rely on this file until checked."
+                                    }
+                                }
+                            ) { Text("Compare fingerprints") }
+                            Text(verificationStatus, style = MaterialTheme.typography.bodySmall)
+                            Divider()
+                            Text("Identity verification", style = MaterialTheme.typography.titleLarge)
+                            Text("Identity verification is not active in this build. A trusted identity-check provider and secure backend are required to validate identity documents or biometric/liveness checks. SignEasy does not claim to have verified a person's identity.")
                             Text(status, style = MaterialTheme.typography.bodySmall)
                         } else {
                             Text("Document: $fileName", style = MaterialTheme.typography.bodySmall)
@@ -223,34 +293,108 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun downloadPdf(link: String): File {
-        val parsed = URL(link)
-        require(parsed.protocol == "https" || parsed.protocol == "http") { "Only HTTP or HTTPS links are supported." }
-        val connection = parsed.openConnection().apply {
-            connectTimeout = 15000
-            readTimeout = 30000
-            setRequestProperty("User-Agent", "SignEasyAfrica/1.2")
+        var current = URL(link)
+        require(current.protocol.equals("https", ignoreCase = true)) {
+            "For your security, PDF downloads must use HTTPS."
         }
-        connection.connect()
-        val contentType = connection.contentType?.lowercase().orEmpty()
-        require(contentType.contains("pdf") || parsed.path.lowercase().endsWith(".pdf")) { "The link must point directly to a PDF file." }
-        val maxBytes = 30L * 1024L * 1024L
-        require(connection.contentLengthLong <= maxBytes || connection.contentLengthLong < 0) { "PDF exceeds the 30 MB download limit." }
-        val output = File(cacheDir, "SignEasy-Download-${System.currentTimeMillis()}.pdf")
-        connection.getInputStream().use { input ->
-            output.outputStream().use { out ->
-                val buffer = ByteArray(8192)
-                var total = 0L
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    total += count
-                    require(total <= maxBytes) { "PDF exceeds the 30 MB download limit." }
-                    out.write(buffer, 0, count)
+        require(current.userInfo == null) { "Links containing embedded usernames or passwords are not allowed." }
+        val maxBytes = PdfInputPolicy.MAX_PDF_BYTES
+        val documentDir = File(cacheDir, "documents").apply { mkdirs() }
+        val output = File(documentDir, "SignEasy-Download-${System.currentTimeMillis()}.pdf")
+        var completed = false
+        try {
+            var redirects = 0
+            while (true) {
+                val connection = (current.openConnection() as? HttpsURLConnection)
+                    ?: error("Only secure HTTPS connections are supported.")
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 15000
+                connection.readTimeout = 30000
+                connection.requestMethod = "GET"
+                connection.setRequestProperty("User-Agent", "SignEasyAfrica/1.2")
+                try {
+                    val response = connection.responseCode
+                    if (response in 300..399) {
+                        require(redirects < 5) { "Too many redirects." }
+                        val location = connection.getHeaderField("Location")
+                            ?: error("The server returned an invalid redirect.")
+                        val next = URL(current, location)
+                        require(next.protocol.equals("https", ignoreCase = true) && next.userInfo == null) {
+                            "The download redirected to an unsafe URL. Only HTTPS redirects are allowed."
+                        }
+                        current = next
+                        redirects++
+                        continue
+                    }
+                    require(response in 200..299) { "The server could not provide the PDF (HTTP $response)." }
+                    val contentType = connection.contentType?.substringBefore(";")?.trim()?.lowercase().orEmpty()
+                    require(contentType == "application/pdf" || current.path.lowercase().endsWith(".pdf")) {
+                        "The link must point directly to a PDF file."
+                    }
+                    require(connection.contentLengthLong <= maxBytes || connection.contentLengthLong < 0) {
+                        "PDF exceeds the 30 MB download limit."
+                    }
+                    connection.inputStream.use { input ->
+                        output.outputStream().buffered().use { out ->
+                            val header = ByteArray(5)
+                            var headerRead = 0
+                            while (headerRead < header.size) {
+                                val n = input.read(header, headerRead, header.size - headerRead)
+                                if (n < 0) break
+                                headerRead += n
+                            }
+                            require(PdfInputPolicy.hasPdfHeader(header, headerRead)) {
+                                "The downloaded file does not contain a valid PDF header."
+                            }
+                            out.write(header)
+                            var total = header.size.toLong()
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                require(total <= maxBytes) { "PDF exceeds the 30 MB download limit." }
+                                out.write(buffer, 0, count)
+                            }
+                        }
+                    }
+                    require(output.length() > 5) { "Downloaded PDF is empty or incomplete." }
+                    completed = true
+                    return output
+                } finally {
+                    connection.disconnect()
                 }
             }
+        } finally {
+            if (!completed) output.delete()
         }
-        require(output.length() > 0) { "Downloaded file is empty." }
-        return output
+    }
+
+    private fun validatePdfUri(uri: Uri) {
+        require(uri.scheme == "content") { "Choose a document using the Android file picker." }
+        val size = contentResolver.query(
+            uri,
+            arrayOf(android.provider.OpenableColumns.SIZE),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val index = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+            if (cursor.moveToFirst() && index >= 0 && !cursor.isNull(index)) cursor.getLong(index) else -1L
+        } ?: -1L
+        val maxBytes = 30L * 1024L * 1024L
+        require(PdfInputPolicy.isWithinSizeLimit(size)) { "PDF exceeds the 30 MB file limit." }
+        val header = contentResolver.openInputStream(uri)?.use { input ->
+            val bytes = ByteArray(5)
+            var read = 0
+            while (read < bytes.size) {
+                val count = input.read(bytes, read, bytes.size - read)
+                if (count < 0) break
+                read += count
+            }
+            if (read == bytes.size) bytes.toString(Charsets.US_ASCII) else ""
+        } ?: error("Cannot read the selected document.")
+        require(PdfInputPolicy.hasPdfHeader(header.toByteArray(Charsets.US_ASCII))) { "The selected file does not contain a valid PDF header." }
     }
 
     private fun queryDisplayName(uri: Uri): String =
@@ -300,7 +444,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            val output = File(cacheDir, "SignEasy-Africa-signed-${System.currentTimeMillis()}.pdf")
+            val documentDir = File(cacheDir, "documents").apply { mkdirs() }
+            val output = File(documentDir, "SignEasy-Africa-signed-${System.currentTimeMillis()}.pdf")
             document.save(output)
             return output
         } finally { document.close() }
@@ -384,11 +529,13 @@ class PdfSigningView(context: Context) : View(context) {
     fun placementCount(): Int = savedPlacements.values.sumOf { it.size }
 
     fun placementsForExport(): Map<Int, List<Pair<Float, Float>>> {
-        val result = savedPlacements.mapValues { it.value.toList() }.toMutableMap()
-        if (result[pageIndex].isNullOrEmpty() && pageIndex >= 0) {
-            result[pageIndex] = listOf(Pair(centerX.coerceIn(0.02f, 0.98f), centerY.coerceIn(0.02f, 0.98f)))
+        val result = savedPlacements.mapValues { it.value.toMutableList() }.toMutableMap()
+        if (pageIndex >= 0) {
+            val current = Pair(centerX.coerceIn(0.02f, 0.98f), centerY.coerceIn(0.02f, 0.98f))
+            val pagePlacements = result.getOrPut(pageIndex) { mutableListOf() }
+            if (pagePlacements.lastOrNull() != current) pagePlacements.add(current)
         }
-        return result
+        return result.mapValues { it.value.toList() }
     }
 
     fun setDocument(uri: Uri, page: Int) {

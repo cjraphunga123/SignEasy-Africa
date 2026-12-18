@@ -4,6 +4,8 @@
         android:icon="@drawable/ic_signeasy"
         android:roundIcon="@drawable/ic_signeasy"
         android:allowBackup="false"
+        android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:label="SignEasy Africa"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <provider
