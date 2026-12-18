@@ -442,11 +442,13 @@ class PdfSigningView(context: Context) : View(context) {
     fun placementCount(): Int = savedPlacements.values.sumOf { it.size }
 
     fun placementsForExport(): Map<Int, List<Pair<Float, Float>>> {
-        val result = savedPlacements.mapValues { it.value.toList() }.toMutableMap()
-        if (result[pageIndex].isNullOrEmpty() && pageIndex >= 0) {
-            result[pageIndex] = listOf(Pair(centerX.coerceIn(0.02f, 0.98f), centerY.coerceIn(0.02f, 0.98f)))
+        val result = savedPlacements.mapValues { it.value.toMutableList() }.toMutableMap()
+        if (pageIndex >= 0) {
+            val current = Pair(centerX.coerceIn(0.02f, 0.98f), centerY.coerceIn(0.02f, 0.98f))
+            val pagePlacements = result.getOrPut(pageIndex) { mutableListOf() }
+            if (pagePlacements.lastOrNull() != current) pagePlacements.add(current)
         }
-        return result
+        return result.mapValues { it.value.toList() }
     }
 
     fun setDocument(uri: Uri, page: Int) {
