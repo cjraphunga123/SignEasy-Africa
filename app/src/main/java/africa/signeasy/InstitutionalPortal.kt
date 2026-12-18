@@ -25,6 +25,8 @@ fun InstitutionalPortal(onClose: () -> Unit) {
  var orgs by remember { mutableStateOf<List<OrganisationItem>>(emptyList()) }
  var busy by remember { mutableStateOf(false) }
  var register by remember { mutableStateOf(false) }
+ var awaitingVerification by remember { mutableStateOf(false) }
+ var otp by remember { mutableStateOf("") }
  var message by remember { mutableStateOf("Sign in to your institutional workspace.") }
  fun load(value: String) { scope.launch {
   busy = true
@@ -40,6 +42,20 @@ fun InstitutionalPortal(onClose: () -> Unit) {
   }
   Text(message)
   if (token == null) {
+   if (awaitingVerification) {
+    OutlinedTextField(otp, { otp = it.filter(Char::isDigit).take(6) }, Modifier.fillMaxWidth(), label = { Text("6-digit email verification code") }, singleLine = true)
+    Button(onClick = { scope.launch {
+     busy = true
+     try {
+      withContext(Dispatchers.IO) { api.verifyEmail(email.trim(), otp) }
+      val access = withContext(Dispatchers.IO) { api.signIn(email.trim(), password) }
+      awaitingVerification = false
+      load(access)
+     } catch (e: Exception) { message = e.message ?: "Email verification failed. Check the code and try again." }
+     finally { busy = false }
+    } }, enabled = !busy && otp.length == 6, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Verifying…" else "Verify email and continue") }
+    TextButton(onClick = { awaitingVerification = false; otp = "" }) { Text("Back to sign-in") }
+   } else {
    if (register) OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Full name") }, singleLine = true)
    OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("Email address") }, singleLine = true)
    OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
@@ -51,6 +67,7 @@ fun InstitutionalPortal(onClose: () -> Unit) {
    } }, enabled = !busy && email.contains("@") && password.length >= 8 && (!register || name.isNotBlank()), modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Please wait…" else if (register) "Create account" else "Sign in securely") }
    TextButton(onClick = { register = !register }) { Text(if (register) "Already registered? Sign in" else "Create an account") }
    Text("Session cookies are encrypted using Android Keystore. Passwords are never saved.", style = MaterialTheme.typography.bodySmall)
+   }
   } else {
    OutlinedTextField(orgName, { orgName = it }, Modifier.fillMaxWidth(), label = { Text("New organisation name") }, singleLine = true)
    Button(onClick = { val activeToken = token ?: return@Button; scope.launch {
