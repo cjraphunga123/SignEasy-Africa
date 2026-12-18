@@ -67,9 +67,16 @@ class MainActivity : ComponentActivity() {
                 var verificationStatus by remember { mutableStateOf("Select a PDF to calculate its SHA-256 fingerprint.") }
                 val verifyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
                     if (picked != null) {
-                        verificationUri = picked
-                        expectedHash = ""
-                        verificationStatus = "Calculating document fingerprint…"
+                        try {
+                            validatePdfUri(picked)
+                            verificationUri = picked
+                            expectedHash = ""
+                            verificationStatus = "Calculating document fingerprint…"
+                        } catch (e: Exception) {
+                            verificationHash = ""
+                            verificationStatus = "This file cannot be verified: ${e.localizedMessage}"
+                            return@rememberLauncherForActivityResult
+                        }
                         scope.launch {
                             try {
                                 verificationHash = withContext(Dispatchers.IO) {
@@ -99,8 +106,12 @@ class MainActivity : ComponentActivity() {
                 val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
                     if (picked != null) {
                         try {
+                            validatePdfUri(picked)
                             contentResolver.takePersistableUriPermission(picked, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        } catch (_: Exception) { }
+                        } catch (e: Exception) {
+                            status = "Cannot open this PDF: ${e.localizedMessage}"
+                            return@rememberLauncherForActivityResult
+                        }
                         uri = picked
                         fileName = queryDisplayName(picked)
                         screen = "sign"
@@ -357,6 +368,33 @@ class MainActivity : ComponentActivity() {
         } finally {
             if (!completed) output.delete()
         }
+    }
+
+    private fun validatePdfUri(uri: Uri) {
+        require(uri.scheme == "content") { "Choose a document using the Android file picker." }
+        val size = contentResolver.query(
+            uri,
+            arrayOf(android.provider.OpenableColumns.SIZE),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val index = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+            if (cursor.moveToFirst() && index >= 0 && !cursor.isNull(index)) cursor.getLong(index) else -1L
+        } ?: -1L
+        val maxBytes = 30L * 1024L * 1024L
+        require(size < 0 || size <= maxBytes) { "PDF exceeds the 30 MB file limit." }
+        val header = contentResolver.openInputStream(uri)?.use { input ->
+            val bytes = ByteArray(5)
+            var read = 0
+            while (read < bytes.size) {
+                val count = input.read(bytes, read, bytes.size - read)
+                if (count < 0) break
+                read += count
+            }
+            if (read == bytes.size) bytes.toString(Charsets.US_ASCII) else ""
+        } ?: error("Cannot read the selected document.")
+        require(header == "%PDF-") { "The selected file does not contain a valid PDF header." }
     }
 
     private fun queryDisplayName(uri: Uri): String =
