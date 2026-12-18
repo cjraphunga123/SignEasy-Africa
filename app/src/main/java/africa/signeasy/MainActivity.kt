@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity() {
                             )
                             Button(
                                 modifier = Modifier.fillMaxWidth(),
-                                enabled = (pdfUrl.startsWith("https://") || pdfUrl.startsWith("http://")) && !downloading,
+                                enabled = pdfUrl.startsWith("https://") && !downloading,
                                 onClick = {
                                     scope.launch {
                                         downloading = true
@@ -282,7 +282,7 @@ class MainActivity : ComponentActivity() {
 
     private fun downloadPdf(link: String): File {
         val parsed = URL(link)
-        require(parsed.protocol == "https" || parsed.protocol == "http") { "Only HTTP or HTTPS links are supported." }
+        require(parsed.protocol == "https") { "For your security, PDF downloads must use HTTPS." }
         val connection = parsed.openConnection().apply {
             connectTimeout = 15000
             readTimeout = 30000
