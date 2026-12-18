@@ -89,7 +89,8 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize(), color = ComposeColor(0xFFF5F7FA)) {
                     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("SignEasy Africa", style = MaterialTheme.typography.headlineMedium)
-                        if (screen == "download" || uri == null) {
+                        if (screen == "institutional") { InstitutionalPortal(onClose = { screen = if (uri == null) "download" else "sign" }) } else if (screen == "download" || uri == null) {
+                            OutlinedButton(onClick = { screen = "institutional" }, modifier = Modifier.fillMaxWidth()) { Text("Institutional sign-in & organisation dashboard") }
                             Text("Download or choose a document", style = MaterialTheme.typography.titleLarge)
                             Text("Download a PDF from a direct web link, or choose one already on your phone.")
                             OutlinedTextField(
