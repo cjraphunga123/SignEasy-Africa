@@ -32,4 +32,4 @@ Requirements: JDK 17, Android SDK 35, and Gradle 8.9-compatible tooling. Build w
 
 ## Verification scope
 
-The Android app can compare a PDF's SHA-256 fingerprint with a trusted reference to detect byte-level changes. This is an integrity check only; it does not establish signer identity or validate a certificate-backed PDF signature. Identity verification is not active and requires an approved KYC provider, secure backend integration, and a POPIA/security review. See [the verification implementation notes](docs/VERIFICATION-IMPLEMENTATION.md).
+The Android app can compare a PDF's SHA-256 fingerprint with a trusted reference to detect byte-level changes. This is an integrity check only; it does not establish signer identity or validate a certificate-backed PDF signature. Identity verification is not active and requires an approved KYC provider, secure backend integration, and a POPIA/security review. See [the verification implementation notes](docs/VERIFICATION-IMPLEMENTATION.md) and [security/release gates](docs/SECURITY-AND-RELEASE-GATES.md).
