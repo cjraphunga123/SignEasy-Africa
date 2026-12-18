@@ -23,7 +23,7 @@ const server=createServer(async(req,res)=>{
   const origin=req.headers.origin, appOrigin=process.env.APP_ORIGIN;
   if(origin){if(!appOrigin||origin!==appOrigin){reply(res,403,{error:"Origin not allowed"});return;}res.setHeader("access-control-allow-origin",appOrigin);res.setHeader("vary","Origin");}
   if(req.method==="OPTIONS"){res.writeHead(204,{"access-control-allow-methods":"GET,POST,OPTIONS","access-control-allow-headers":"authorization,content-type"});res.end();return;}
-  if(req.method==="GET"&&path==="/health"){reply(res,200,{ok:true,service:"signeasy-institutional-api"});return;}
+  if(req.method==="GET"&&path==="/health"){try{await pool.query("SELECT 1");reply(res,200,{ok:true,service:"signeasy-institutional-api",database:"ok"});}catch{reply(res,503,{ok:false,database:"unavailable"});}return;}
   if(!["GET","POST"].includes(req.method)){reply(res,405,{error:"Method not allowed"});return;}
   const user=await identity(req);if(!user){reply(res,401,{error:"Unauthorised"});return;}
   if(req.method==="GET"&&path==="/v1/me"){reply(res,200,{id:user.id,email:user.email});return;}
