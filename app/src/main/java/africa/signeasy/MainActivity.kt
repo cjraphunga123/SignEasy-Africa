@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
                 var status by remember { mutableStateOf("Choose a PDF or download one using its link.") }
                 var pdfUrl by remember { mutableStateOf("") }
                 var downloading by remember { mutableStateOf(false) }
+                val scope = rememberCoroutineScope()
                 var verificationUri by remember { mutableStateOf<Uri?>(null) }
                 var verificationHash by remember { mutableStateOf("") }
                 var expectedHash by remember { mutableStateOf("") }
@@ -84,7 +85,6 @@ class MainActivity : ComponentActivity() {
                 }
                 var pendingSignedFile by remember { mutableStateOf<File?>(null) }
                 var screen by remember { mutableStateOf("download") }
-                val scope = rememberCoroutineScope()
                 val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { destination ->
                     val source = pendingSignedFile
                     if (destination != null && source != null) {
