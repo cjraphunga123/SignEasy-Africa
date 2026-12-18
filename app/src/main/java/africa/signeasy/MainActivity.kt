@@ -35,6 +35,7 @@ import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -281,34 +282,81 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun downloadPdf(link: String): File {
-        val parsed = URL(link)
-        require(parsed.protocol == "https") { "For your security, PDF downloads must use HTTPS." }
-        val connection = parsed.openConnection().apply {
-            connectTimeout = 15000
-            readTimeout = 30000
-            setRequestProperty("User-Agent", "SignEasyAfrica/1.2")
+        var current = URL(link)
+        require(current.protocol.equals("https", ignoreCase = true)) {
+            "For your security, PDF downloads must use HTTPS."
         }
-        connection.connect()
-        val contentType = connection.contentType?.lowercase().orEmpty()
-        require(contentType.contains("pdf") || parsed.path.lowercase().endsWith(".pdf")) { "The link must point directly to a PDF file." }
+        require(current.userInfo == null) { "Links containing embedded usernames or passwords are not allowed." }
         val maxBytes = 30L * 1024L * 1024L
-        require(connection.contentLengthLong <= maxBytes || connection.contentLengthLong < 0) { "PDF exceeds the 30 MB download limit." }
-        val output = File(cacheDir, "SignEasy-Download-${System.currentTimeMillis()}.pdf")
-        connection.getInputStream().use { input ->
-            output.outputStream().use { out ->
-                val buffer = ByteArray(8192)
-                var total = 0L
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    total += count
-                    require(total <= maxBytes) { "PDF exceeds the 30 MB download limit." }
-                    out.write(buffer, 0, count)
+        val documentDir = File(cacheDir, "documents").apply { mkdirs() }
+        val output = File(documentDir, "SignEasy-Download-${System.currentTimeMillis()}.pdf")
+        var completed = false
+        try {
+            var redirects = 0
+            while (true) {
+                val connection = (current.openConnection() as? HttpsURLConnection)
+                    ?: error("Only secure HTTPS connections are supported.")
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 15000
+                connection.readTimeout = 30000
+                connection.requestMethod = "GET"
+                connection.setRequestProperty("User-Agent", "SignEasyAfrica/1.2")
+                try {
+                    val response = connection.responseCode
+                    if (response in 300..399) {
+                        require(redirects < 5) { "Too many redirects." }
+                        val location = connection.getHeaderField("Location")
+                            ?: error("The server returned an invalid redirect.")
+                        val next = URL(current, location)
+                        require(next.protocol.equals("https", ignoreCase = true) && next.userInfo == null) {
+                            "The download redirected to an unsafe URL. Only HTTPS redirects are allowed."
+                        }
+                        current = next
+                        redirects++
+                        continue
+                    }
+                    require(response in 200..299) { "The server could not provide the PDF (HTTP $response)." }
+                    val contentType = connection.contentType?.substringBefore(";")?.trim()?.lowercase().orEmpty()
+                    require(contentType == "application/pdf" || current.path.lowercase().endsWith(".pdf")) {
+                        "The link must point directly to a PDF file."
+                    }
+                    require(connection.contentLengthLong <= maxBytes || connection.contentLengthLong < 0) {
+                        "PDF exceeds the 30 MB download limit."
+                    }
+                    connection.inputStream.use { input ->
+                        output.outputStream().buffered().use { out ->
+                            val header = ByteArray(5)
+                            var headerRead = 0
+                            while (headerRead < header.size) {
+                                val n = input.read(header, headerRead, header.size - headerRead)
+                                if (n < 0) break
+                                headerRead += n
+                            }
+                            require(headerRead == 5 && header.toString(Charsets.US_ASCII) == "%PDF-") {
+                                "The downloaded file does not contain a valid PDF header."
+                            }
+                            out.write(header)
+                            var total = header.size.toLong()
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                require(total <= maxBytes) { "PDF exceeds the 30 MB download limit." }
+                                out.write(buffer, 0, count)
+                            }
+                        }
+                    }
+                    require(output.length() > 5) { "Downloaded PDF is empty or incomplete." }
+                    completed = true
+                    return output
+                } finally {
+                    connection.disconnect()
                 }
             }
+        } finally {
+            if (!completed) output.delete()
         }
-        require(output.length() > 0) { "Downloaded file is empty." }
-        return output
     }
 
     private fun queryDisplayName(uri: Uri): String =
@@ -358,7 +406,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            val output = File(cacheDir, "SignEasy-Africa-signed-${System.currentTimeMillis()}.pdf")
+            val documentDir = File(cacheDir, "documents").apply { mkdirs() }
+            val output = File(documentDir, "SignEasy-Africa-signed-${System.currentTimeMillis()}.pdf")
             document.save(output)
             return output
         } finally { document.close() }
