@@ -61,8 +61,16 @@ fun InstitutionalPortal(onClose: () -> Unit) {
    OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
    Button(onClick = { scope.launch {
     busy = true
-    try { val access = withContext(Dispatchers.IO) { if (register) api.signUp(name.trim(), email.trim(), password) else api.signIn(email.trim(), password) }; load(access) }
-    catch (e: Exception) { message = e.message ?: "Authentication failed." }
+    try {
+     if (register) {
+      withContext(Dispatchers.IO) { api.signUp(name.trim(), email.trim(), password) }
+      awaitingVerification = true
+      message = "A verification code has been sent to your email. Enter the 6-digit code to continue."
+     } else {
+      val access = withContext(Dispatchers.IO) { api.signIn(email.trim(), password) }
+      load(access)
+     }
+    } catch (e: Exception) { message = e.message ?: "Authentication failed." }
     finally { busy = false }
    } }, enabled = !busy && email.contains("@") && password.length >= 8 && (!register || name.isNotBlank()), modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Please wait…" else if (register) "Create account" else "Sign in securely") }
    TextButton(onClick = { register = !register }) { Text(if (register) "Already registered? Sign in" else "Create an account") }
