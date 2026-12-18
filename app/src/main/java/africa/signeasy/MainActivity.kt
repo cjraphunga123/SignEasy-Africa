@@ -298,7 +298,7 @@ class MainActivity : ComponentActivity() {
             "For your security, PDF downloads must use HTTPS."
         }
         require(current.userInfo == null) { "Links containing embedded usernames or passwords are not allowed." }
-        val maxBytes = 30L * 1024L * 1024L
+        val maxBytes = PdfInputPolicy.MAX_PDF_BYTES
         val documentDir = File(cacheDir, "documents").apply { mkdirs() }
         val output = File(documentDir, "SignEasy-Download-${System.currentTimeMillis()}.pdf")
         var completed = false
@@ -343,7 +343,7 @@ class MainActivity : ComponentActivity() {
                                 if (n < 0) break
                                 headerRead += n
                             }
-                            require(headerRead == 5 && header.toString(Charsets.US_ASCII) == "%PDF-") {
+                            require(PdfInputPolicy.hasPdfHeader(header, headerRead)) {
                                 "The downloaded file does not contain a valid PDF header."
                             }
                             out.write(header)
@@ -383,7 +383,7 @@ class MainActivity : ComponentActivity() {
             if (cursor.moveToFirst() && index >= 0 && !cursor.isNull(index)) cursor.getLong(index) else -1L
         } ?: -1L
         val maxBytes = 30L * 1024L * 1024L
-        require(size < 0 || size <= maxBytes) { "PDF exceeds the 30 MB file limit." }
+        require(PdfInputPolicy.isWithinSizeLimit(size)) { "PDF exceeds the 30 MB file limit." }
         val header = contentResolver.openInputStream(uri)?.use { input ->
             val bytes = ByteArray(5)
             var read = 0
@@ -394,7 +394,7 @@ class MainActivity : ComponentActivity() {
             }
             if (read == bytes.size) bytes.toString(Charsets.US_ASCII) else ""
         } ?: error("Cannot read the selected document.")
-        require(header == "%PDF-") { "The selected file does not contain a valid PDF header." }
+        require(PdfInputPolicy.hasPdfHeader(header.toByteArray(Charsets.US_ASCII))) { "The selected file does not contain a valid PDF header." }
     }
 
     private fun queryDisplayName(uri: Uri): String =
