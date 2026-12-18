@@ -76,8 +76,11 @@ class InstitutionalApi(context: Context) {
  fun signIn(email: String, password: String): String {
   request(AUTH_BASE, "/sign-in/email", "POST", JSONObject().put("email", email).put("password", password)); return fetchJwt()
  }
- fun signUp(name: String, email: String, password: String): String {
-  request(AUTH_BASE, "/sign-up/email", "POST", JSONObject().put("name", name).put("email", email).put("password", password)); return fetchJwt()
+ fun signUp(name: String, email: String, password: String) {
+  request(AUTH_BASE, "/sign-up/email", "POST", JSONObject().put("name", name).put("email", email).put("password", password))
+ }
+ fun verifyEmail(email: String, otp: String) {
+  request(AUTH_BASE, "/email-otp/verify-email", "POST", JSONObject().put("email", email).put("otp", otp))
  }
  fun fetchJwt(): String {
   val token = request(AUTH_BASE, "/token", "GET").optString("token")
@@ -87,11 +90,13 @@ class InstitutionalApi(context: Context) {
  fun restoreJwt(): String? = try { if (cookie.isNullOrBlank()) null else fetchJwt() } catch (_: Exception) { null }
  fun signOut() { try { request(AUTH_BASE, "/sign-out", "POST", JSONObject()) } catch (_: Exception) {}; store.clear() }
  fun organisations(jwt: String): List<OrganisationItem> {
-  val array: JSONArray = request(API_BASE, "/v1/organisations", "GET", bearer = jwt).optJSONArray("organisations") ?: JSONArray()
+  val freshJwt = fetchJwt()
+  val array: JSONArray = request(API_BASE, "/v1/organisations", "GET", bearer = freshJwt).optJSONArray("organisations") ?: JSONArray()
   return (0 until array.length()).map { i -> val o = array.getJSONObject(i); OrganisationItem(o.optString("id"), o.optString("name"), o.optString("role"), o.optString("status")) }
  }
  fun createOrganisation(jwt: String, name: String): OrganisationItem {
-  val o = request(API_BASE, "/v1/organisations", "POST", JSONObject().put("name", name), jwt).getJSONObject("organisation")
+  val freshJwt = fetchJwt()
+  val o = request(API_BASE, "/v1/organisations", "POST", JSONObject().put("name", name), freshJwt).getJSONObject("organisation")
   return OrganisationItem(o.optString("id"), o.optString("name"), "owner", o.optString("status"))
  }
 }
